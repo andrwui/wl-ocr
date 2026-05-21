@@ -20,7 +20,7 @@ import (
 func main() {
 	stat, _ := os.Stdin.Stat()
 	if (stat.Mode() & os.ModeCharDevice) != 0 {
-		fmt.Fprintln(os.Stderr, "pipe a PNG: cat img.png | img-to-text")
+		fmt.Fprintln(os.Stderr, "pipe a PNG: cat img.png | wl-ocr")
 		os.Exit(1)
 	}
 	png, _ := io.ReadAll(os.Stdin)
@@ -29,12 +29,12 @@ func main() {
 	}
 	key := loadKey()
 	if key == "" {
-		fmt.Fprintln(os.Stderr, "set OPENCODE_API_KEY or save key to ~/.config/img-to-text/key")
+		fmt.Fprintln(os.Stderr, "set OPENCODE_API_KEY or save key to ~/.config/wl-ocr/key")
 		os.Exit(1)
 	}
 
 	a := app.New()
-	w := a.NewWindow("img-to-text")
+	w := a.NewWindow("wl-ocr")
 	w.Resize(fyne.NewSize(350, 40))
 
 	spinner := widget.NewActivity()
@@ -80,7 +80,7 @@ func loadKey() string {
 		return k
 	}
 	home, _ := os.UserHomeDir()
-	data, err := os.ReadFile(home + "/.config/img-to-text/key")
+	data, err := os.ReadFile(home + "/.config/wl-ocr/key")
 	if err != nil {
 		return ""
 	}

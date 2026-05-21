@@ -1,4 +1,4 @@
-# img-to-text
+# wl-ocr
 
 Pipe a PNG screenshot through stdin, get extracted text back via OpenCode Go (qwen3.6-plus).
 
@@ -11,7 +11,7 @@ Pipe a PNG screenshot through stdin, get extracted text back via OpenCode Go (qw
 ## Build
 
 ```
-go build -buildvcs=false -o img-to-text .
+go build -buildvcs=false -o wl-ocr .
 ```
 
 ## Setup
@@ -19,9 +19,9 @@ go build -buildvcs=false -o img-to-text .
 Store your OpenCode API key:
 
 ```
-mkdir -p ~/.config/img-to-text
-echo "your-api-key" > ~/.config/img-to-text/key
-chmod 600 ~/.config/img-to-text/key
+mkdir -p ~/.config/wl-ocr
+echo "your-api-key" > ~/.config/wl-ocr/key
+chmod 600 ~/.config/wl-ocr/key
 ```
 
 Or export it: `export OPENCODE_API_KEY=your-api-key`
@@ -29,7 +29,7 @@ Or export it: `export OPENCODE_API_KEY=your-api-key`
 ## Usage
 
 ```
-grim -g "$(slurp)" - | img-to-text
+grim -g "$(slurp)" - | wl-ocr
 ```
 
 Select a region — the window opens with a spinner while processing, then shows the extracted text with a Copy button (uses `wl-copy`).
