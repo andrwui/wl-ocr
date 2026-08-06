@@ -2,109 +2,157 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
-	"strings"
-
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/widget"
 )
 
+type config struct {
+	Key   string `json:"key"`
+	Model string `json:"model"`
+}
+
+const systemPrompt = `You are an OCR transcription system.
+
+Transcribe all visible text in the provided image.
+
+Your entire response must contain only text that is visibly present in the image. Do not add any other words, labels, introductions, explanations, descriptions, summaries, commentary, or formatting.
+
+Do not write phrases such as "The image says," "The text is," or "Here is the extracted text."
+
+Preserve line breaks, punctuation, symbols, capitalization, and spacing when possible.
+
+Do not correct, normalize, translate, interpret, or complete the visible text.
+
+If no text is visible, respond with exactly:
+
+no text found`
+
 func main() {
-	stat, _ := os.Stdin.Stat()
-	if (stat.Mode() & os.ModeCharDevice) != 0 {
-		fmt.Fprintln(os.Stderr, "pipe a PNG: cat img.png | wl-ocr")
-		os.Exit(1)
+	file := flag.String("f", "", "read base64 image from file")
+	flag.Parse()
+
+	var imageData []byte
+
+	if *file != "" {
+		var err error
+		imageData, err = os.ReadFile(*file)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+	} else if len(os.Args) > 1 {
+		imageData = []byte(os.Args[1])
+	} else {
+		stat, _ := os.Stdin.Stat()
+
+		if stat.Mode()&os.ModeCharDevice != 0 {
+			fmt.Fprintln(
+				os.Stderr,
+				"usage: wl-ocr <base64> | wl-ocr -f <file> | cat img.b64 | wl-ocr",
+			)
+			os.Exit(1)
+		}
+
+		imageData, _ = io.ReadAll(os.Stdin)
 	}
-	png, _ := io.ReadAll(os.Stdin)
-	if len(png) == 0 {
+
+	if len(imageData) == 0 {
 		return
 	}
-	key := loadKey()
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "set OPENCODE_API_KEY or save key to ~/.config/wl-ocr/key")
+
+	cfg := loadConfig()
+
+	if cfg.Key == "" {
+		fmt.Fprintln(
+			os.Stderr,
+			"set OPENCODE_API_KEY or save config to ~/.config/wl-ocr/config.json",
+		)
 		os.Exit(1)
 	}
 
-	a := app.New()
-	w := a.NewWindow("wl-ocr")
-	w.Resize(fyne.NewSize(350, 40))
-
-	spinner := widget.NewActivity()
-	spinner.Start()
-	loadingLabel := widget.NewLabel("Processing...")
-	loading := container.NewHBox(loadingLabel, spinner)
-
-	resultEntry := widget.NewEntry()
-	copyBtn := widget.NewButton("Copy", func() {
-		cmd := exec.Command("wl-copy")
-		cmd.Stdin = strings.NewReader(resultEntry.Text)
-		cmd.Run()
-	})
-	result := container.NewBorder(nil, nil, nil, copyBtn, resultEntry)
-	result.Hide()
-
-	noText := container.NewCenter(widget.NewLabel("No text found."))
-	noText.Hide()
-
-	w.SetContent(container.NewMax(loading, result, noText))
-
-	go func() {
-		text, err := callAPI(png, key)
-		loading.Hide()
-		if err != nil {
-			resultEntry.SetText(fmt.Sprintf("Error: %v", err))
-			result.Show()
-			return
-		}
-		if t := strings.TrimSpace(text); t == "" || strings.EqualFold(t, "no text found") || strings.EqualFold(t, "no text") {
-			noText.Show()
-			return
-		}
-		resultEntry.SetText(text)
-		result.Show()
-	}()
-
-	w.ShowAndRun()
-}
-
-func loadKey() string {
-	if k := os.Getenv("OPENCODE_API_KEY"); k != "" {
-		return k
+	if cfg.Model == "" {
+		cfg.Model = "qwen3.6-plus"
 	}
-	home, _ := os.UserHomeDir()
-	data, err := os.ReadFile(home + "/.config/wl-ocr/key")
+
+	text, err := callAPI(imageData, cfg)
 	if err != nil {
-		return ""
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
 	}
-	return strings.TrimSpace(string(data))
+
+	fmt.Println(text)
 }
 
-func callAPI(png []byte, key string) (string, error) {
-	body, _ := json.Marshal(map[string]any{
-		"model": "qwen3.6-plus",
-		"messages": []map[string]any{{
-			"role": "user",
-			"content": []map[string]any{
-				{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)}},
-				{"type": "text", "text": "Extract all text visible in this image. If no text is present, respond with exactly 'no text found'."},
-			},
-		}},
-	})
+func loadConfig() config {
+	cfg := config{
+		Key:   os.Getenv("OPENCODE_API_KEY"),
+		Model: os.Getenv("OPENCODE_MODEL"),
+	}
 
-	req, err := http.NewRequest("POST", "https://opencode.ai/zen/go/v1/chat/completions", bytes.NewReader(body))
+	home, _ := os.UserHomeDir()
+
+	data, err := os.ReadFile(
+		home + "/.config/wl-ocr/config.json",
+	)
+	if err != nil {
+		return cfg
+	}
+
+	var fileCfg config
+
+	if json.Unmarshal(data, &fileCfg) == nil {
+		if fileCfg.Key != "" {
+			cfg.Key = fileCfg.Key
+		}
+
+		if fileCfg.Model != "" {
+			cfg.Model = fileCfg.Model
+		}
+	}
+
+	return cfg
+}
+
+func callAPI(imageData []byte, cfg config) (string, error) {
+	body, err := json.Marshal(map[string]any{
+		"model": cfg.Model,
+		"messages": []map[string]any{
+			{
+				"role":    "system",
+				"content": systemPrompt,
+			},
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type": "image_url",
+						"image_url": map[string]string{
+							"url": string(imageData),
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshal request: %w", err)
+	}
+
+	req, err := http.NewRequest(
+		"POST",
+		"https://opencode.ai/zen/go/v1/chat/completions",
+		bytes.NewReader(body),
+	)
 	if err != nil {
 		return "", err
 	}
+
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Authorization", "Bearer "+cfg.Key)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -112,21 +160,34 @@ func callAPI(png []byte, key string) (string, error) {
 	}
 	defer resp.Body.Close()
 
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("API %d: %s", resp.StatusCode, string(data))
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf(
+			"API %d: %s",
+			resp.StatusCode,
+			string(data),
+		)
 	}
 
 	var out struct {
 		Choices []struct {
-			Message struct{ Content string }
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
 		} `json:"choices"`
 	}
+
 	if err := json.Unmarshal(data, &out); err != nil {
-		return "", err
+		return "", fmt.Errorf("decode response: %w", err)
 	}
+
 	if len(out.Choices) == 0 {
 		return "", fmt.Errorf("empty response")
 	}
+
 	return out.Choices[0].Message.Content, nil
 }
